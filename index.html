@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Food Spend Tracker</title>
+<meta name="claude:search" content="A food expense tracker. Add what you spent at each food spot, or estimate past months from visits and price, then see yearly, monthly and per-place totals in rupees. Also a food budget or spending log.">
+<style>
+:root{--bg:#fdf8f2;--card:#fff;--ink:#2a1f1a;--mute:#7a6a60;--line:#eadfd3;--acc:#c2410c;--on:#fff;--soft:#fdebdc}
+@media (prefers-color-scheme:dark){:root{--bg:#17120f;--card:#221b17;--ink:#f5ece4;--mute:#b3a296;--line:#3a2f28;--acc:#fb923c;--on:#1b0f06;--soft:#3a2517}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.4rem;margin:0}h2{font-size:1.05rem;margin:0 0 12px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0}
+button{cursor:pointer}
+.pri{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600;width:100%;margin-top:12px}
+button:disabled{opacity:.5;cursor:default}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.chips button{border-radius:99px;padding:8px 14px}
+.chips button[aria-pressed=true]{background:var(--acc);color:var(--on);border-color:var(--acc)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--mute);min-width:0}
+label input,label select{color:var(--ink);font-size:1rem}
+.mute{color:var(--mute);font-size:.85rem}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#total{font-size:2.6rem;font-weight:700;color:var(--acc);font-variant-numeric:tabular-nums}
+.bar{display:grid;grid-template-columns:84px 1fr auto;gap:8px;align-items:center;margin:6px 0;font-size:.9rem}
+.bar i{display:block;height:12px;border-radius:6px;background:var(--acc)}
+.bar div{background:var(--soft);border-radius:6px}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center;border-top:1px solid var(--line);padding:9px 0}
+.row span:first-child{min-width:0;overflow-wrap:anywhere}
+.row button{padding:4px 10px;font-size:.85rem}
+.tag{background:var(--soft);border-radius:6px;padding:1px 6px;font-size:.75rem}
+#msg{min-height:1.4em;margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><h1>🍛 My Food Spend</h1><select id="year" aria-label="Year"><option>2026</option><option>2027</option></select></div>
+<p class="mute" id="status">Loading your entries…</p>
+
+<section>
+<div id="total">₹0</div>
+<div class="mute" id="split">No entries yet</div>
+</section>
+
+<section>
+<h2>Add spending</h2>
+<div class="chips" id="modes">
+<button type="button" data-m="one" aria-pressed="true">One meal</button>
+<button type="button" data-m="est" aria-pressed="false">Past month (estimate)</button>
+</div>
+<form id="form" novalidate>
+<div class="chips" id="places"></div>
+<div id="one" class="two">
+<label>Amount (₹)<input id="amt" type="number" inputmode="decimal" min="1" step="any"></label>
+<label>Date<input id="date" type="date"></label>
+</div>
+<div id="est" hidden>
+<div class="two">
+<label>Visits that month<input id="visits" type="number" inputmode="numeric" min="1" step="1"></label>
+<label>Usual spend per visit (₹)<input id="price" type="number" inputmode="decimal" min="1" step="any"></label>
+</div>
+<label style="margin-top:10px">Month<input id="month" type="month"></label>
+</div>
+<label style="margin-top:10px">Note (optional)<input id="note" maxlength="60"></label>
+<button class="pri" id="add" disabled>Add</button>
+<div class="mute" id="msg" role="status"></div>
+</form>
+</section>
+
+<section><h2>By place</h2><div id="byPlace"></div></section>
+<section><h2>By month</h2><div id="byMonth"></div></section>
+<section>
+<div class="top"><h2>Entries</h2><button type="button" id="csv" hidden>Download CSV</button></div>
+<div id="list"></div>
+</section>
+</main>
+<script>
+const PLACES=["Munchbox","Core","Masal Puri","Pani Puri","Biryani","Others"],KEY="foodspend";
+const $=id=>document.getElementById(id);
+let items=[],place=PLACES[0],mode="one",col=null,dl=null,ready=false;
+const rs=n=>"₹"+n.toLocaleString("en-IN",{maximumFractionDigits:2});
+const pad=n=>String(n).padStart(2,"0");
+const now=new Date(),today=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+$("date").value=today;$("month").value=today.slice(0,7);
+$("year").value=now.getFullYear()>=2027?"2027":"2026";
+
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+PLACES.forEach(p=>{const b=el("button",p);b.type="button";b.setAttribute("aria-pressed",p===place);
+b.onclick=()=>{place=p;[...$("places").children].forEach(c=>c.setAttribute("aria-pressed",c===b))};$("places").append(b)});
+[...$("modes").children].forEach(b=>b.onclick=()=>{mode=b.dataset.m;[...$("modes").children].forEach(c=>c.setAttribute("aria-pressed",c===b));$("one").hidden=mode!=="one";$("est").hidden=mode!=="est";$("msg").textContent=""});
+
+function bars(box,rows){const max=Math.max(1,...rows.map(r=>r[1]));box.replaceChildren(...rows.map(([n,v])=>{const d=el("div",null,"bar"),t=el("div"),i=el("i");i.style.width=v/max*100+"%";t.append(i);d.append(el("span",n),t,el("span",rs(v)));return d}))}
+
+function render(){
+const y=$("year").value,list=items.filter(x=>x.date.startsWith(y)).sort((a,b)=>b.date.localeCompare(a.date));
+const sum=a=>a.reduce((s,x)=>s+x.amount,0),est=sum(list.filter(x=>x.est));
+$("total").textContent=rs(sum(list));
+$("split").textContent=list.length?`Spent on food in ${y}: ${rs(sum(list)-est)} exact + ${rs(est)} estimated`:`No entries for ${y} yet`;
+bars($("byPlace"),PLACES.map(p=>[p,sum(list.filter(x=>x.place===p))]));
+const M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+bars($("byMonth"),M.map((m,i)=>[m,sum(list.filter(x=>+x.date.slice(5,7)===i+1))]));
+$("list").replaceChildren(...list.map(x=>{const r=el("div",null,"row"),l=el("span"),right=el("span",rs(x.amount)+" "),b=el("button","Delete");
+l.append(el("b",x.place)," ",x.est?el("span","estimate","tag"):"",el("div",(x.est?x.date.slice(0,7):x.date)+(x.note?" · "+x.note:""),"mute"));
+b.type="button";b.onclick=()=>{if(b.textContent==="Delete"){b.textContent="Sure?";setTimeout(()=>b.textContent="Delete",3000)}else remove(x.id)};
+right.append(b);r.append(l,right);return r}));
+if(!list.length)$("list").append(el("p","Nothing here yet.","mute"));
+}
+
+function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify(items));return true}catch(e){return false}}
+async function remove(id){
+try{if(col)await col.doc(id).delete();items=items.filter(x=>x.id!==id);if(!col)saveLocal();render()}
+catch(e){$("msg").textContent="Couldn't delete. Try again."}}
+
+$("form").onsubmit=async e=>{
+e.preventDefault();if(!ready)return;
+const msg=$("msg"),x={place,note:$("note").value.trim()};
+if(mode==="one"){x.amount=+$("amt").value;x.date=$("date").value;x.est=false;
+if(!(x.amount>0)||!x.date){msg.textContent="Enter an amount and a date.";return}}
+else{const v=+$("visits").value,p=+$("price").value,m=$("month").value;
+if(!(Number.isInteger(v)&&v>0&&p>0&&/^\d{4}-\d{2}$/.test(m))){msg.textContent="Enter whole visits, spend per visit and month.";return}
+x.amount=v*p;x.date=m+"-01";x.est=true;x.note=x.note||`${v} visits × ${rs(p)}`}
+if(!/^202[67]/.test(x.date)){msg.textContent="Pick a date in 2026 or 2027.";return}
+const id="e"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+$("add").disabled=true;
+try{
+if(col)await col.doc(id).set(x);
+items.push({id,...x});
+const ok=col?true:saveLocal();
+msg.textContent=ok?`Added ${rs(x.amount)} for ${x.place}.`:"Added, but this browser can't save it. It will be lost on reload.";
+$("year").value=x.date.slice(0,4);
+["amt","visits","price","note"].forEach(i=>$(i).value="");render();
+}catch(err){msg.textContent="Couldn't save. Check your connection and try again."}
+$("add").disabled=false};
+
+$("year").onchange=render;
+$("csv").onclick=async()=>{
+const q=s=>'"'+String(s).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
+const rows=["date,place,amount,type,note",...items.filter(x=>x.date.startsWith($("year").value)).map(x=>[x.date,q(x.place),x.amount,x.est?"estimate":"exact",q(x.note||"")].join(","))];
+try{await dl.save({filename:`food-spend-${$("year").value}.csv`,data:rows.join("\n")})}catch(e){$("msg").textContent="Download didn't happen."}};
+
+function local(){col=null;try{items=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}start("Saved only in this browser.")}
+function start(t){ready=true;$("add").disabled=false;$("status").textContent=t;render()}
+render();
+dl={save:async({filename,data})=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type:"text/csv"}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}};
+$("csv").hidden=false;
+local();
+</script>
+</body>
+</html>
